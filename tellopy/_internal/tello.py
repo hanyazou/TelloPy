@@ -323,6 +323,21 @@ class Tello(object):
         payload += bytearray(19 - len(payload))
         self.__send_recv_command(SSID_PASSWORD_CMD, 'set_password', payload=payload)
 
+    def get_version(self):
+        ''' Return the drone's firmware version string (e.g. '1.08.00').
+
+        Blocks the calling thread, retrying a few times if the drone
+        doesn't answer; raises error.TelloError if it never does. The
+        reply's payload is a NUL byte followed by the version's ASCII
+        text (the shape the Tello wiki documents for VERSION_MSG), and
+        the returned string is trimmed at the first NUL. '''
+        sample = self.__send_recv_command(VERSION_MSG, 'get_version', pkt_type=0x48)
+        body = sample.ack_payload[1:]
+        try:
+            return body.split(b'\x00', 1)[0].decode('ascii')
+        except UnicodeDecodeError:
+            raise error.TelloError('get_version: non-ASCII reply: %s' % byte_to_hexstring(sample.ack_payload))
+
     def __decode_query_reply(self, ack_payload):
         """Decode the status(1)+len(1)+ascii reply shape shared by
         SSID_MSG and SSID_PASSWORD_MSG. The ascii text is sometimes
@@ -938,6 +953,8 @@ class Tello(object):
             log.info("recv: ssid: %s" % byte_to_hexstring(data[9:-2]))
         elif cmd == SSID_PASSWORD_MSG:
             log.info("recv: password: %s" % byte_to_hexstring(data[9:-2]))
+        elif cmd == VERSION_MSG:
+            log.info("recv: version: %s" % byte_to_hexstring(data[9:-2]))
         elif cmd == LIGHT_MSG:
             log.debug("recv: light: %s" % byte_to_hexstring(data[9:-2]))
             self.__publish(event=self.EVENT_LIGHT, data=data[9:], recv_time=recv_time)

@@ -1,6 +1,8 @@
 """A real Tello against a FakeDrone: connecting, commands, video, telemetry and sticks."""
+import threading
 import time
 
+import tellopy
 from tellopy import CommandSample, FlightData, Sample
 
 from tests.support import wire
@@ -242,3 +244,47 @@ class FlightDataTest(DroneTestCase):
         self.assertEqual((data.recv_time, data.event_time), (recv_time, recv_time))
         self.assertIsNone(data.tick)
         self.assertIn('BAT: 55', str(data))
+
+
+class VersionTest(DroneTestCase):
+
+    def test_get_version_returns_the_firmware_version(self):
+        drone = self.connect()
+        self.fake.ack_enabled = False
+        result = {}
+
+        def call():
+            result['version'] = drone.get_version()
+        thread = threading.Thread(target=call)
+        thread.start()
+
+        sent = self.fake.wait_for_cmd(wire.VERSION_MSG)[0]
+        self.assertTrue(sent.crc_ok)
+        self.fake.send_version_reply('1.08.00', sent.seq)
+
+        thread.join(5.0)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result['version'], '1.08.00')
+
+    def test_get_version_raises_when_the_drone_never_answers(self):
+        drone = self.start_drone(command_ack_timeout=0.2)
+        self.connect()
+        self.fake.ack_enabled = False
+        result = {}
+
+        def call():
+            try:
+                drone.get_version()
+            except tellopy.TelloError as ex:
+                result['error'] = ex
+        thread = threading.Thread(target=call)
+        thread.start()
+
+        def gave_up():
+            self.fake.send_flight_data()     # drives the retry/timeout machinery along
+            return 'error' in result
+        wait_until(gave_up, timeout=3.0, what='TelloError from get_version()')
+
+        thread.join(5.0)
+        self.assertFalse(thread.is_alive())
+        self.assertIn('get_version', result['error'].msg)
